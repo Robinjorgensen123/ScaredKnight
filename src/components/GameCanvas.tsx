@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Application, Graphics } from "pixi.js";
 import { createControls } from "../Game/controls";
-import { drawKnight } from "../Game/knight";
+import { createKnightRig } from "../Game/knight";
 import { createLightingSystem } from "../Game/lighting";
 
 const W = 960;
@@ -23,6 +23,7 @@ export const GameCanvas = () => {
     const controls = createControls();
     controls.attach();
     let lighting: ReturnType<typeof createLightingSystem> | null = null;
+    let knightRig: ReturnType<typeof createKnightRig> | null = null;
 
     (async () => {
       try {
@@ -50,15 +51,13 @@ export const GameCanvas = () => {
           .fill(0x3a3f4b);
         app.stage.addChild(floor);
 
-        // Scared Knight
-        const knight = new Graphics();
+        // Scared Knight (animerad rigg)
         const baseY = H - 58;
-        drawKnight(knight, baseY);
-        knight.position.set(140, 0);
-        app.stage.addChild(knight);
+        knightRig = createKnightRig(baseY);
+        knightRig.root.position.set(140, 0);
+        app.stage.addChild(knightRig.root);
 
-        //Lantern
-
+        // Lantern / mörkerlager
         lighting = createLightingSystem(app.stage, W, H);
 
         // Movement
@@ -85,12 +84,16 @@ export const GameCanvas = () => {
             isLanternOn = !isLanternOn;
             setLanternOn(isLanternOn);
           }
-          // vä / hö
+
           const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+          const vx = dir * speed;
+
           if (dir !== 0) {
-            knight.x += dir * speed * dt;
-            knight.x = Math.max(30, Math.min(W - 30, knight.x));
-            knight.scale.x = dir;
+            knightRig!.root.x += vx * dt;
+            knightRig!.root.x = Math.max(
+              30,
+              Math.min(W - 30, knightRig!.root.x),
+            );
           }
 
           if (input.jumpPressed && grounded) {
@@ -99,19 +102,27 @@ export const GameCanvas = () => {
           }
 
           vy += gravity * dt;
-          knight.y += vy * dt;
+          knightRig!.root.y += vy * dt;
 
-          if (knight.y >= 0) {
-            knight.y = 0;
+          if (knightRig!.root.y >= 0) {
+            knightRig!.root.y = 0;
             vy = 0;
             grounded = true;
           }
 
           flickerTime += dt;
-          const facing = knight.scale.x >= 0 ? 1 : -1;
+          const { lanternX, lanternY } = knightRig!.update({
+            vx,
+            vy,
+            grounded,
+            lanternOn: isLanternOn,
+            time: flickerTime,
+            dt,
+          });
+
           lighting?.update({
-            x: knight.x + facing * 24,
-            y: baseY - 22 + knight.y,
+            x: lanternX,
+            y: lanternY,
             lanternOn: isLanternOn,
             time: flickerTime,
           });
@@ -124,6 +135,7 @@ export const GameCanvas = () => {
     return () => {
       destroyed = true;
       controls.detach();
+      knightRig?.destroy();
       lighting?.destroy();
       if (initialized) {
         try {
