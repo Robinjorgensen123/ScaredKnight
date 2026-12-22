@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Application, Graphics } from "pixi.js";
 import { createControls } from "../Game/controls";
+import { drawKnight } from "../Game/knight";
+import { createLightingSystem } from "../Game/lighting";
 
 const W = 960;
 const H = 540;
@@ -20,6 +22,7 @@ export const GameCanvas = () => {
     const app = new Application();
     const controls = createControls();
     controls.attach();
+    let lighting: ReturnType<typeof createLightingSystem> | null = null;
 
     (async () => {
       try {
@@ -50,41 +53,13 @@ export const GameCanvas = () => {
         // Scared Knight
         const knight = new Graphics();
         const baseY = H - 58;
-
-        knight
-          .poly([
-            -18,
-            baseY - 2,
-            -10,
-            baseY - 34,
-            12,
-            baseY - 34,
-            16,
-            baseY - 2,
-          ])
-          .fill(0xb4821e)
-          .rect(-8, baseY - 34, 18, 26)
-          .fill(0x27272a)
-          .circle(0, baseY - 43, 12)
-          .fill(0x3f3f46)
-          .circle(24, baseY - 22, 5)
-          .fill(0xfde68a);
-
+        drawKnight(knight, baseY);
         knight.position.set(140, 0);
         app.stage.addChild(knight);
 
         //Lantern
 
-        const lanternGlow = new Graphics();
-        lanternGlow.blendMode = "add";
-        lanternGlow
-          .circle(0, 0, 135)
-          .fill({ color: 0xf59e0b, alpha: 0.08 })
-          .circle(0, 0, 72)
-          .fill({ color: 0xfbbf24, alpha: 0.14 })
-          .circle(0, 0, 26)
-          .fill({ color: 0xfef3c7, alpha: 0.25 });
-        app.stage.addChild(lanternGlow);
+        lighting = createLightingSystem(app.stage, W, H);
 
         // Movement
         const speed = 210;
@@ -132,21 +107,14 @@ export const GameCanvas = () => {
             grounded = true;
           }
 
+          flickerTime += dt;
           const facing = knight.scale.x >= 0 ? 1 : -1;
-          lanternGlow.position.set(
-            knight.x + facing * 24,
-            baseY - 22 + knight.y,
-          );
-          lanternGlow.visible = isLanternOn;
-
-          if (isLanternOn) {
-            flickerTime += dt * 9;
-            const pulse =
-              1 +
-              Math.sin(flickerTime) * 0.04 +
-              Math.cos(flickerTime * 2.3) * 0.02;
-            lanternGlow.scale.set(pulse);
-          }
+          lighting?.update({
+            x: knight.x + facing * 24,
+            y: baseY - 22 + knight.y,
+            lanternOn: isLanternOn,
+            time: flickerTime,
+          });
         });
       } catch (err) {
         if (!destroyed) console.error("Pixi init error:", err);
@@ -156,6 +124,7 @@ export const GameCanvas = () => {
     return () => {
       destroyed = true;
       controls.detach();
+      lighting?.destroy();
       if (initialized) {
         try {
           app.destroy(true, { children: true });
