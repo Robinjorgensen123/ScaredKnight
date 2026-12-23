@@ -4,17 +4,21 @@ export interface ControlState {
   jump: boolean;
   block: boolean;
   lantern: boolean;
+  aimHeld: boolean;
   throwShield: boolean;
   recallShield: boolean;
   gamepadName: string | null;
+  aimX: number;
+  aimY: number;
 }
 
 export const createControls = () => {
   const keys = new Set<string>();
   let jumpQueued = false;
   let lanternQueued = false;
-  let throwQueued = false;
   let recallQueued = false;
+
+  let prevThrowKey = false;
   let prevJumpPad = false;
   let prevLanternPad = false;
   let prevThrowPad = false;
@@ -24,8 +28,8 @@ export const createControls = () => {
     keys.clear();
     jumpQueued = false;
     lanternQueued = false;
-    throwQueued = false;
     recallQueued = false;
+    prevThrowKey = false;
     prevJumpPad = false;
     prevLanternPad = false;
     prevThrowPad = false;
@@ -34,13 +38,14 @@ export const createControls = () => {
 
   const onKeyDown = (e: KeyboardEvent) => {
     const key = e.key.toLowerCase();
-    if (["arrowleft", "arrowright", "arrowup", " "].includes(key)) {
+    if (
+      ["arrowleft", "arrowright", "arrowup", "arrowdown", " "].includes(key)
+    ) {
       e.preventDefault();
     }
     if (!keys.has(key)) {
-      if (key === " " || key === "w" || key === "arrowup") jumpQueued = true;
+      if (key === " " || key === "w") jumpQueued = true;
       if (key === "f") lanternQueued = true;
-      if (key === "q") throwQueued = true;
       if (key === "e") recallQueued = true;
     }
     keys.add(key);
@@ -65,13 +70,19 @@ export const createControls = () => {
         jump: false,
         block: false,
         lantern: false,
-        throwShield: false,
+        throwHeld: false,
         recallShield: false,
         gamepadName: null,
+        aimX: 0,
+        aimY: 0,
       };
     }
 
     const deadzone = 0.25;
+    const rawAimX = pad.axes[2] ?? 0;
+    const rawAimY = pad.axes[3] ?? 0;
+    const aimX = Math.abs(rawAimX) > deadzone ? rawAimX : 0;
+    const aimY = Math.abs(rawAimY) > deadzone ? rawAimY : 0;
     const axisX = pad.axes[0] ?? 0;
     const dpadLeft = Boolean(pad.buttons[14]?.pressed);
     const dpadRight = Boolean(pad.buttons[15]?.pressed);
@@ -91,7 +102,6 @@ export const createControls = () => {
 
     const jump = jumpHeld && !prevJumpPad;
     const lantern = lanternHeld && !prevLanternPad;
-    const throwShield = throwHeld && !prevThrowPad;
     const recallShield = recallHeld && !prevRecallPad;
 
     prevJumpPad = jumpHeld;
@@ -105,9 +115,11 @@ export const createControls = () => {
       jump,
       lantern,
       block,
-      throwShield,
+      throwHeld,
       recallShield,
       gamepadName: pad.id,
+      aimX,
+      aimY,
     };
   };
 
@@ -123,19 +135,39 @@ export const createControls = () => {
     },
     poll: (): ControlState => {
       const gp = pollGamepad();
+
+      const throwKeyHeld = keys.has("q");
+      const aimHeld = throwKeyHeld || gp.throwHeld;
+      const throwReleased =
+        (prevThrowKey && !throwKeyHeld) || (prevThrowPad && !gp.throwHeld);
+
+      prevThrowKey = throwKeyHeld;
+
+      const keyAimX =
+        (keys.has("arrowright") ? 1 : 0) - (keys.has("arrowleft") ? 1 : 0);
+      const keyAimY =
+        (keys.has("arrowdown") ? 1 : 0) - (keys.has("arrowup") ? 1 : 0);
+
+      const hasPadAim = Math.hypot(gp.aimX, gp.aimY) > 0.2;
+      const aimX = hasPadAim ? gp.aimX : keyAimX;
+      const aimY = hasPadAim ? gp.aimY : keyAimY;
+
       const state: ControlState = {
-        left: keys.has("arrowleft") || keys.has("a") || gp.left,
-        right: keys.has("arrowright") || keys.has("d") || gp.right,
+        left: keys.has("a") || gp.left,
+        right: keys.has("d") || gp.right,
         jump: jumpQueued || gp.jump,
         lantern: lanternQueued || gp.lantern,
         block: keys.has("shift") || gp.block,
-        throwShield: throwQueued || gp.throwShield,
+        aimHeld,
+        throwShield: throwReleased,
         recallShield: recallQueued || gp.recallShield,
         gamepadName: gp.gamepadName,
+        aimX,
+        aimY,
       };
+
       jumpQueued = false;
       lanternQueued = false;
-      throwQueued = false;
       recallQueued = false;
       return state;
     },

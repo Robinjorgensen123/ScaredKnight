@@ -2,6 +2,11 @@ import { Container, Graphics } from "pixi.js";
 
 export type WorldShieldState = "carried" | "flying" | "deployed";
 
+export const SHIELD_GRAVITY = 920;
+export const SHIELD_OFFSET_X = 22;
+export const SHIELD_OFFSET_Y = -34;
+export const SHIELD_FLOOR_OFFSET = -6;
+
 export interface ThrownShield {
   root: Container;
   state: WorldShieldState;
@@ -11,7 +16,12 @@ export interface ThrownShield {
   vy: number;
   width: number;
   height: number;
-  throwFrom: (x: number, y: number, facing: -1 | 1) => void;
+  throwFrom: (
+    x: number,
+    y: number,
+    facing: -1 | 1,
+    velocity?: { vx: number; vy: number },
+  ) => void;
   pickup: () => void;
   update: (opts: { dt: number; floorY: number; worldWidth: number }) => void;
   destroy: () => void;
@@ -50,12 +60,12 @@ export function createThrownShield(): ThrownShield {
     width: 48,
     height: 13,
 
-    throwFrom(x, y, facing) {
+    throwFrom(x, y, facing, velocity) {
       api.state = "flying";
-      api.x = x + facing * 22;
-      api.y = y - 34;
-      api.vx = facing * 540;
-      api.vy = -170;
+      api.x = x + facing * SHIELD_OFFSET_X;
+      api.y = y + SHIELD_OFFSET_Y;
+      api.vx = velocity ? velocity.vx : facing * 540;
+      api.vy = velocity ? velocity.vy : -170;
       root.position.set(api.x, api.y);
       root.rotation = 0;
       root.visible = true;
@@ -72,7 +82,7 @@ export function createThrownShield(): ThrownShield {
     update({ dt, floorY, worldWidth }) {
       if (api.state !== "flying") return;
 
-      api.vy += 920 * dt;
+      api.vy += SHIELD_GRAVITY * dt;
       api.x += api.vx * dt;
       api.y += api.vy * dt;
       root.rotation += Math.sign(api.vx || 1) * 16 * dt;
@@ -85,8 +95,8 @@ export function createThrownShield(): ThrownShield {
         api.vx = -Math.abs(api.vx) * 0.45;
       }
 
-      if (api.y >= floorY - 6) {
-        api.y = floorY - 6;
+      if (api.y >= floorY + SHIELD_FLOOR_OFFSET) {
+        api.y = floorY + SHIELD_FLOOR_OFFSET;
         api.vy = 0;
         api.vx = 0;
         root.rotation = 0;

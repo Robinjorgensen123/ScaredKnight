@@ -3,6 +3,7 @@ import { Application, Graphics } from "pixi.js";
 import { createControls } from "../Game/controls";
 import { createKnightRig } from "../Game/knight/knight";
 import { createLightingSystem } from "../Game/lighting";
+import { createShieldAim } from "../Game/shield/shieldAim";
 import { createThrownShield } from "../Game/shield/throwShield";
 
 const W = 960;
@@ -32,6 +33,7 @@ export const GameCanvas = () => {
     let lighting: ReturnType<typeof createLightingSystem> | null = null;
     let knightRig: ReturnType<typeof createKnightRig> | null = null;
     let thrownShield: ReturnType<typeof createThrownShield> | null = null;
+    let shieldAim: ReturnType<typeof createShieldAim> | null = null;
 
     (async () => {
       try {
@@ -67,6 +69,10 @@ export const GameCanvas = () => {
 
         thrownShield = createThrownShield();
         app.stage.addChild(thrownShield.root);
+
+        // Sikte (läggs före lighting så mörkerlagret ligger över)
+        shieldAim = createShieldAim();
+        app.stage.addChild(shieldAim.root);
 
         // Lantern / mörkerlager
         lighting = createLightingSystem(app.stage, W, H);
@@ -108,7 +114,36 @@ export const GameCanvas = () => {
             setBlocking(isBlocking);
           }
 
-          // Kasta sköld (Q / RT)
+          // Sikte: håll inne Q eller RT för att visa bågen
+          const isAiming =
+            thrownShield!.state === "carried" && !isBlocking && input.aimHeld;
+
+          const hasAimInput = Math.hypot(input.aimX, input.aimY) > 0.15;
+          const aimDirX = hasAimInput ? input.aimX : lastFacing;
+          const aimDirY = hasAimInput ? input.aimY : -0.25;
+
+          if (hasAimInput && Math.abs(input.aimX) > 0.2) {
+            lastFacing = input.aimX >= 0 ? 1 : -1;
+          }
+
+          const aimVelocity = {
+            vx: aimDirX * 720,
+            vy: aimDirY * 560 - 120,
+          };
+
+          const playerFootY = baseY + knightRig!.root.y;
+
+          shieldAim!.update({
+            visible: isAiming,
+            x: knightRig!.root.x,
+            y: playerFootY,
+            vx: aimVelocity.vx,
+            vy: aimVelocity.vy,
+            floorY: baseY,
+            worldWidth: W,
+          });
+
+          // Kasta sköld när Q / RT släpps
           if (
             input.throwShield &&
             thrownShield!.state === "carried" &&
@@ -116,13 +151,13 @@ export const GameCanvas = () => {
           ) {
             thrownShield!.throwFrom(
               knightRig!.root.x,
-              baseY + knightRig!.root.y,
+              playerFootY,
               lastFacing,
+              aimVelocity,
             );
           }
 
           // Plocka upp sköld när man är nära (E / RB)
-          const playerFootY = baseY + knightRig!.root.y;
           const distToShield = Math.hypot(
             knightRig!.root.x - thrownShield!.x,
             playerFootY - thrownShield!.y,
@@ -205,6 +240,7 @@ export const GameCanvas = () => {
     return () => {
       destroyed = true;
       controls.detach();
+      shieldAim?.destroy();
       thrownShield?.destroy();
       knightRig?.destroy();
       lighting?.destroy();
