@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Application, Graphics } from "pixi.js";
 import { createControls } from "../Game/controls";
-import { createKnightRig } from "../Game/knight";
+import { createKnightRig } from "../Game/knight/knight";
 import { createLightingSystem } from "../Game/lighting";
+import { createThrownShield } from "../Game/shield/throwShield";
 
 const W = 960;
 const H = 540;
@@ -11,6 +12,10 @@ export const GameCanvas = () => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [gamepadName, setGamepadName] = useState<string | null>(null);
   const [lanternOn, setLanternOn] = useState(true);
+  const [blocking, setBlocking] = useState(false);
+  const [shieldState, setShieldState] = useState<
+    "carried" | "flying" | "deployed"
+  >("carried");
 
   useEffect(() => {
     const host = hostRef.current;
@@ -19,11 +24,14 @@ export const GameCanvas = () => {
     let destroyed = false;
     let initialized = false;
     let lastGamepad: string | null = null;
+    let lastBlocking = false;
+    let lastShieldState: "carried" | "flying" | "deployed" = "carried";
     const app = new Application();
     const controls = createControls();
     controls.attach();
     let lighting: ReturnType<typeof createLightingSystem> | null = null;
     let knightRig: ReturnType<typeof createKnightRig> | null = null;
+    let thrownShield: ReturnType<typeof createThrownShield> | null = null;
 
     (async () => {
       try {
@@ -57,6 +65,9 @@ export const GameCanvas = () => {
         knightRig.root.position.set(140, 0);
         app.stage.addChild(knightRig.root);
 
+        thrownShield = createThrownShield();
+        app.stage.addChild(thrownShield.root);
+
         // Lantern / mörkerlager
         lighting = createLightingSystem(app.stage, W, H);
 
@@ -67,6 +78,7 @@ export const GameCanvas = () => {
 
         let vy = 0;
         let grounded = true;
+        let lastFacing: -1 | 1 = 1;
 
         let isLanternOn = true;
         let flickerTime = 0;
@@ -80,13 +92,55 @@ export const GameCanvas = () => {
             setGamepadName(input.gamepadName);
           }
 
-          if (input.lanternTogglePressed) {
+          if (input.lantern) {
             isLanternOn = !isLanternOn;
             setLanternOn(isLanternOn);
           }
 
           const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+          if (dir !== 0) lastFacing = dir > 0 ? 1 : -1;
           const vx = dir * speed;
+
+          const isBlocking =
+            Boolean(input.block) && thrownShield!.state === "carried";
+          if (isBlocking !== lastBlocking) {
+            lastBlocking = isBlocking;
+            setBlocking(isBlocking);
+          }
+
+          // Kasta sköld (Q / RT)
+          if (
+            input.throwShield &&
+            thrownShield!.state === "carried" &&
+            !isBlocking
+          ) {
+            thrownShield!.throwFrom(
+              knightRig!.root.x,
+              baseY + knightRig!.root.y,
+              lastFacing,
+            );
+          }
+
+          // Plocka upp sköld när man är nära (E / RB)
+          const playerFootY = baseY + knightRig!.root.y;
+          const distToShield = Math.hypot(
+            knightRig!.root.x - thrownShield!.x,
+            playerFootY - thrownShield!.y,
+          );
+          if (
+            input.recallShield &&
+            thrownShield!.state !== "carried" &&
+            distToShield <= 56
+          ) {
+            thrownShield!.pickup();
+          }
+
+          thrownShield!.update({ dt, floorY: baseY, worldWidth: W });
+
+          if (thrownShield!.state !== lastShieldState) {
+            lastShieldState = thrownShield!.state;
+            setShieldState(thrownShield!.state);
+          }
 
           if (dir !== 0) {
             knightRig!.root.x += vx * dt;
@@ -96,21 +150,35 @@ export const GameCanvas = () => {
             );
           }
 
-          if (input.jumpPressed && grounded) {
+          if (input.jump && grounded) {
             vy = jumpVelocity;
             grounded = false;
           }
 
+          // Pall-kollision ovanpå nedlagd sköld
+          const shieldTop = thrownShield!.y - 9;
+          const standingOnShield =
+            thrownShield!.state === "deployed" &&
+            Math.abs(knightRig!.root.x - thrownShield!.x) <= 28 &&
+            vy >= 0 &&
+            playerFootY <= shieldTop + 10 &&
+            playerFootY + vy * dt >= shieldTop;
+
+          const effectiveFloorOffset = standingOnShield ? shieldTop - baseY : 0;
+
           vy += gravity * dt;
           knightRig!.root.y += vy * dt;
 
-          if (knightRig!.root.y >= 0) {
-            knightRig!.root.y = 0;
+          if (knightRig!.root.y >= effectiveFloorOffset) {
+            knightRig!.root.y = effectiveFloorOffset;
             vy = 0;
             grounded = true;
+          } else if (!standingOnShield && knightRig!.root.y < 0 && vy >= 0) {
+            grounded = false;
           }
 
           flickerTime += dt;
+          const shieldDeployed = thrownShield!.state !== "carried";
           const { lanternX, lanternY } = knightRig!.update({
             vx,
             vy,
@@ -118,6 +186,8 @@ export const GameCanvas = () => {
             lanternOn: isLanternOn,
             time: flickerTime,
             dt,
+            isBlocking,
+            shieldDeployed,
           });
 
           lighting?.update({
@@ -135,6 +205,7 @@ export const GameCanvas = () => {
     return () => {
       destroyed = true;
       controls.detach();
+      thrownShield?.destroy();
       knightRig?.destroy();
       lighting?.destroy();
       if (initialized) {
@@ -156,7 +227,17 @@ export const GameCanvas = () => {
             ? gamepadName
             : "Ingen hittad (tryck på en knapp på handkontrollen)"}
         </span>
-        <span> Lantern: {lanternOn ? "Light (F)" : "LightOff (F)"}</span>
+        <span>Lantern: {lanternOn ? "Light (F)" : "LightOff (F)"}</span>
+        <span>
+          Sköld:{" "}
+          {shieldState === "carried"
+            ? blocking
+              ? "Block (Shift)"
+              : "Rygg"
+            : shieldState === "flying"
+              ? "Flyger"
+              : "Pall (E)"}
+        </span>
       </div>
       <div ref={hostRef} />
     </div>
